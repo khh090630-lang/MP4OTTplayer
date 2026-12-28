@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.web.telegram.org wss://*.web.telegram.org; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'">
+<title>소장극장</title>
+<meta name="theme-color" content="#1a1012">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><button id="logo" aria-label="처음 화면으로"><svg viewBox="0 0 34 30" width="34" height="30" aria-hidden="true"><path d="M0 0h34v5H0z" fill="#fbeedd"/><path d="M0 5h13C12 15 8 22 0 25zM34 5H21c1 10 5 17 13 20z" fill="#d92f3a"/><path d="M13.5 12v11l9-5.5z" fill="#fbeedd"/></svg><b>소장극장</b></button><span id="ver">v1 · 12월 28일 22:50</span><button id="menuBtn" class="ico" aria-label="메뉴"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></header>
+<button id="fresh" class="red" hidden></button>
+
+<main id="setup" hidden>
+<h1>내 텔레그램에 올린 드라마를<br>OTT처럼 보기</h1>
+<p>영상은 텔레그램에 그대로 두고, 보고 있는 부분만 받아서 틀어요.</p>
+<section id="keyForm"><h2>처음 한 번, 개발자 키 넣기</h2>
+<ol><li><a href="https://my.telegram.org/apps" target="_blank" rel="noopener">my.telegram.org/apps</a>를 열고 전화번호로 로그인해요. 코드는 텔레그램 앱으로 와요.</li><li>App title에 <code>myplayer</code>, Short name에 <code>myplayer1</code>처럼 영어로 아무거나 적고, Platform은 <b>Web</b>을 골라 만들어요.</li><li>나온 <b>api_id</b>와 <b>api_hash</b>를 아래에 붙여 넣어요.</li></ol>
+<form id="kf"><label>api_id (숫자)<input id="apiId" inputmode="numeric" pattern="[0-9]*" autocomplete="off" required></label><label>api_hash (영어와 숫자 32자)<input id="apiHash" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><button class="red">다음</button></form></section>
+<section id="askForm" hidden><h2 id="askT"></h2><p id="askP"></p><form id="af"><label><span id="askL"></span><input id="askI" required></label><button class="red" id="askB">다음</button></form><button class="plain" id="askBack">처음부터 다시</button></section>
+<p id="setupMsg" class="bad" role="alert"></p>
+<p class="small">키와 로그인 정보는 이 기기의 이 브라우저에만 저장되고, 텔레그램 서버에만 보내요. 내 기기에서만 로그인하세요.</p>
+<div class="or"><h2>로그인 전에 먼저 써 보기</h2><p>폰에 있는 mp4와 자막으로 2배속, 10초 넘기기를 시험해 볼 수 있어요.</p><label class="pick">영상과 자막 고르기<input type="file" id="local1" multiple></label></div>
+</main>
+
+<main id="home" hidden><section id="hero" hidden></section><div id="cont"></div><div id="shelf"></div><p id="homeMsg" role="status"></p></main>
+<main id="show" hidden></main>
+
+<dialog id="menu"><h2>메뉴</h2><button class="plain" id="mReload">목록 새로 고치기</button><label class="pick plain">폰에 있는 영상 열기<input type="file" id="local2" multiple></label><button class="plain" id="mProbe">텔레그램 연결 확인</button><p id="probeMsg" role="status"></p><button class="plain" id="mOut">로그아웃하고 이 기기에서 지우기</button><p class="small">텔레그램 API를 쓰는 비공식 개인용 플레이어예요. 텔레그램에서 만든 앱이 아니에요.</p><button class="red" id="mClose">닫기</button></dialog>
+
+<div id="stage" hidden tabindex="-1">
+<video id="v" playsinline preload="auto"></video>
+<div id="cap" aria-live="off"></div>
+<div id="spin" hidden></div><div id="fast" hidden>2배속 ▶▶</div><div id="jumpL" class="jump" hidden></div><div id="jumpR" class="jump" hidden></div><div id="scrub" hidden></div>
+<div id="ui">
+<div class="top ctl"><button class="ico" id="pBack" aria-label="뒤로"><svg viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" stroke-width="2.5"/></svg></button><div id="pTitle"></div><button class="txt" id="pStat">속도</button><button class="ico" id="pLock" aria-label="화면 잠금"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button></div>
+<div class="mid ctl"><button id="pM10" aria-label="10초 뒤로"><svg viewBox="0 0 48 48"><path d="M24 9a16 16 0 11-15 10M24 3l-7 6 7 6" fill="none" stroke="currentColor" stroke-width="3"/><text x="24" y="30">10</text></svg></button><button id="pPlay" aria-label="재생"><svg viewBox="0 0 48 48" fill="currentColor"><path id="pIcon" d="M14 8v32l26-16z"/></svg></button><button id="pP10" aria-label="10초 앞으로"><svg viewBox="0 0 48 48"><path d="M24 9a16 16 0 1015 10M24 3l7 6-7 6" fill="none" stroke="currentColor" stroke-width="3"/><text x="24" y="30">10</text></svg></button></div>
+<div class="bot ctl"><div class="time"><span id="tNow">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" step="0.1" aria-label="재생 위치"><span id="tEnd">0:00</span></div><div class="row"><button class="txt" id="pRate">1배속</button><button class="txt" id="pSub">자막</button><button class="txt" id="pFit">화면 맞춤</button><button class="txt" id="pPip">작은 창</button><button class="txt" id="pNext" hidden>다음 화</button><button class="txt" id="pFull">전체 화면</button></div></div>
+</div>
+<button id="unlock" class="ctl" hidden>잠금 풀기</button>
+<div id="sheet" class="ctl" hidden></div>
+<div id="stat" class="ctl" hidden></div>
+<div id="nextCard" class="ctl" hidden></div>
+</div>
+<script src="lib/telegram.js" defer></script><script src="subs.js" defer></script><script src="cloud.js" defer></script><script src="feed.js" defer></script><script src="app.js" defer></script>
+</body>
+</html>
