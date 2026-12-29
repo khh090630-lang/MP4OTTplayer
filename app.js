@@ -82,30 +82,53 @@ for (const i of ['local1', 'local2']) $(i).addEventListener('change', e => { con
 const v = $('v'), S = $('stage'), feeds = new Map(); let now = null, feed = null, cues = [], capName = '', hideT = 0, wake = null, base = DB.get('rate', 1), capSize = DB.get('cap', 1), capShift = 0, locked = false, saveT = 0;
 navigator.serviceWorker?.addEventListener('message', async e => {
   const { stream, start, end } = e.data || {}, port = e.ports[0], f = feeds.get(stream); if (!stream) return; if (!f) return port.postMessage({ skip: true });
-  try { const buf = await f.read(start, end); port.postMessage(buf ? { buf, total: f.size, type: f.type } : { error: 'range' }, buf ? [buf] : []); } catch (x) { console.warn(x); port.postMessage({ error: 'load' }); if (feed === f) say('이 부분을 받지 못했어요. 인터넷을 확인하고 재생을 눌러 주세요.'); }
+  try { const buf = await f.read(start, end); port.postMessage(buf ? { buf, total: f.size, type: f.type } : { error: 'range' }, buf ? [buf] : []); } catch (x) { console.warn(x); port.postMessage({ error: 'load' }); }
 });
 navigator.serviceWorker?.startMessages?.();
 const ready = (async () => { if (!('serviceWorker' in navigator)) return false; try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await Promise.race([new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })), new Promise(r => setTimeout(r, 4000))]); return !!navigator.serviceWorker.controller; } catch (e) { console.warn(e); return false; } })();
 
+let tries = 0, good = 0, meta = false, pos = 0, goal = null, errs = [], info = null, looked = false;
+const CUT = '이 파일은 중간에서 잘려 있어요. 저장이나 업로드가 덜 끝난 것 같아요. 변환기에서 다시 저장한 뒤 올려 주세요.';
+// 같은 영상을 새 주소로 다시 물린다. 이미 받은 조각은 그대로 쓴다
+function tap() { feeds.clear(); const id = Math.random().toString(36).slice(2); feeds.set(id, feed); v.src = new URL('stream/' + id, location.href).href; }
+const shown = () => new Promise(r => { if (!document.hidden) return r(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } }; document.addEventListener('visibilitychange', f); });
+// 끊기면 보던 곳에서 다시 잇는다. 그 자리의 영상이 안 풀리면 조금 앞뒤로 옮겨 본다
+async function revive() {
+  if (!now || !v.getAttribute('src')) return; const d = now.d, c = v.error?.code || 0, f = feed; errs.push(`${c} ${v.error?.message || ''}`.trim()); good = 0; if (tries >= (meta || f?.error ? 5 : 2)) return fail(c);
+  const n = tries++; show('spin', true); if (n) say('끊겨서 다시 잇고 있어요.'); await new Promise(r => setTimeout(r, [200, 1000, 2000, 3500, 6000][n])); await shown(); if (now?.d !== d || feed !== f) return;
+  goal = Math.max(0, pos + (c === 3 ? [0, -6, 6, 15, 30][n] : 0)); if (d.file) v.src = URL.createObjectURL(d.file); else tap(); v.play().catch(() => poke());
+}
+function fail(c) {
+  show('spin', false); const net = !!feed?.error || c === 2, b = el('button', 'red', '다시 시도'), k = info?.video, tip = info?.cut ? CUT : net ? '텔레그램에서 영상을 받지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.' : meta ? '이 부분에서 영상이 멈춰요. 다시 시도하거나, 다른 탭에서 켜 둔 영상을 닫고 다시 열어 보세요.' : looked && !info ? '이 파일에서 영상 정보를 찾지 못했어요. 저장이나 업로드가 덜 끝난 파일일 수 있어요. 변환기에서 다시 저장한 뒤 올려 주세요.' : `이 기기의 브라우저가 이 영상${k ? `(${k})` : ''}을 읽지 못해요.`;
+  say(tip); b.onclick = () => { tries = 0; errs = []; if (feed) feed.error = null; say(''); revive(); }; $('stat').append(b, el('small', '', `원인: ${[...new Set(errs)].slice(-2).join(' / ').slice(0, 220)}${feed?.error ? ` / ${feed.error.errorMessage || feed.error.message}` : ''}${k ? ` / ${k}, ${info.audio}` : ''}`)); poke();
+}
+// 영상 안에 든 자막을 찾아 목록에 넣고, 따로 올린 자막이 없으면 바로 켠다
+async function inside(d) {
+  const f = feed, get = d.file ? async (o, n) => new Uint8Array(await d.file.slice(o, o + n).arrayBuffer()) : (o, n) => f.peek(o, n), i = await Caps.open(get, d.size); if (now?.d !== d) return; looked = true; if (!i) return; info = i; if (i.cut) { say(CUT); setTimeout(() => { if (now?.d === d && !v.error && !v.ended) say(''); }, 8000); } if (!i.tracks.length) return;
+  const T = i.tracks.map((t, k) => ({ mid: 'in' + k, name: `영상 안의 자막${i.tracks.length > 1 ? ` ${k + 1}` : ''}${{ kor: ' (한국어)', eng: ' (영어)' }[t.lang] || ''}`, t, get })), best = T.find(x => x.t.lang === 'kor') || T.find(x => x.t.on) || T[0], had = (d.subs || []).filter(x => !x.t);
+  d.subs = [...had, ...T]; if (!had.length) await useSub(best);
+}
 function stopFeed() { if (feed) { feed.close(); feed = null; } feeds.clear(); if (v.src.startsWith('blob:')) URL.revokeObjectURL(v.src); }
 async function play(s, d) {
   const fresh = S.hidden; keep(); stopFeed(); now = { s, d }; cues = []; capName = ''; capShift = 0; $('cap').textContent = ''; show('nextCard', false); show('sheet', false); say('');
   $('pTitle').textContent = `${s.title} · ${full(d)}`; show(S, true); document.body.style.overflow = 'hidden'; if (fresh) { history.pushState({ v: 'play' }, ''); goFull(); }
   const i = s.eps.indexOf(d), nx = s.eps[i + 1]; show('pNext', !!nx); poke(); show('spin', true);
+  tries = good = 0; meta = false; $('tNow').textContent = $('tEnd').textContent = '0:00'; sk.value = 0; errs = []; info = null; looked = false; const w = seen[keyOf(s, d)]; pos = w && !w.done && w.t > 5 ? w.t : 0; goal = pos || null;
   if (d.file) v.src = URL.createObjectURL(d.file);
-  else { if (!await ready) return say('재생 준비를 하지 못했어요. 페이지를 새로 고친 뒤 다시 눌러 주세요. 시크릿 창에서는 안 될 수 있어요.'); if (now.d !== d) return; const id = Math.random().toString(36).slice(2), type = /webm/.test(d.mime) ? 'video/webm' : 'video/mp4'; feed = new Feed(d.size, type, (o, n) => Cloud.piece(s, d, o, n)); feeds.set(id, feed); v.src = new URL('stream/' + id, location.href).href; }
-  const w = seen[keyOf(s, d)]; v.onloadedmetadata = () => { if (now?.d !== d) return; if (w && !w.done && w.t > 5 && w.t < v.duration - 20) v.currentTime = w.t; v.playbackRate = base; }; v.play().catch(() => poke());
-  if (d.subs?.length) useSub([...d.subs].sort((a, b) => /ko|한/i.test(b.name) - /ko|한/i.test(a.name))[0]).catch(e => console.warn(e));
+  else { if (!await ready) return say('재생 준비를 하지 못했어요. 페이지를 새로 고친 뒤 다시 눌러 주세요. 시크릿 창에서는 안 될 수 있어요.'); if (now.d !== d) return; const type = /webm/.test(d.mime) ? 'video/webm' : 'video/mp4'; feed = new Feed(d.size, type, (o, n) => Cloud.piece(s, d, o, n)); tap(); }
+  v.onloadedmetadata = () => { if (now?.d !== d) return; meta = true; if (goal !== null && goal < v.duration - 20) v.currentTime = goal; goal = null; v.playbackRate = base; }; v.play().catch(() => poke());
+  inside(d).catch(e => console.warn(e));
+  if (d.subs) d.subs = d.subs.filter(x => !x.t); if (d.subs?.length) useSub([...d.subs].sort((a, b) => /ko|한/i.test(b.name) - /ko|한/i.test(a.name))[0]).catch(e => console.warn(e));
   try { navigator.mediaSession.metadata = new MediaMetadata({ title: full(d), artist: s.title }); navigator.mediaSession.setActionHandler('seekbackward', () => jump(-10)); navigator.mediaSession.setActionHandler('seekforward', () => jump(10)); navigator.mediaSession.setActionHandler('nexttrack', nx ? () => play(s, nx) : null); } catch { }
 }
-async function useSub(c) { const d = now?.d; if (!c) { cues = []; capName = ''; return; } const raw = c.file ? await c.file.arrayBuffer() : await Cloud.whole(now.s, c); if (now?.d !== d) return; const sets = Subs.parse(c.name || 'a.srt', raw), t = sets.find(x => x.lang === 'kor') || sets[0]; if (!t) throw new Error('EMPTY_SUB'); cues = t.cues; capName = c.mid; capNow = null; }
+async function useSub(c) { const d = now?.d; if (!c) { cues = []; capName = ''; return; } if (c.t) { const q = await Caps.read(c.get, c.t); if (now?.d !== d) return; cues = q; capName = c.mid; capNow = null; return; } const raw = c.file ? await c.file.arrayBuffer() : await Cloud.whole(now.s, c); if (now?.d !== d) return; const sets = Subs.parse(c.name || 'a.srt', raw), t = sets.find(x => x.lang === 'kor') || sets[0]; if (!t) throw new Error('EMPTY_SUB'); cues = t.cues; capName = c.mid; capNow = null; }
 function shut(back) { if (!back) return history.back(); keep(); stopFeed(); v.pause(); v.removeAttribute('src'); v.load(); now = null; show(S, false); S.classList.remove('on'); setLock(false); document.body.style.overflow = ''; if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); try { screen.orientation.unlock(); } catch { } wake?.release?.(); wake = null; home(); if (!$('show').hidden) { const s = shows.find(s => s.id === $('show').dataset.id); if (s) open(s, true); } }
 function keep() { if (!now || !v.duration || v.currentTime < 3) return; const left = v.duration - v.currentTime, done = left < Math.min(60, v.duration * .04); seen[keyOf(now.s, now.d)] = { t: v.currentTime, d: v.duration, at: Date.now(), done }; DB.set('seen', seen); }
 async function goFull() { try { if (!document.fullscreenElement) await S.requestFullscreen({ navigationUI: 'hide' }); if (v.videoWidth >= v.videoHeight) await screen.orientation.lock('landscape'); } catch { } }
 const say = t => { const x = $('stat'); if (!t) { if (x.dataset.k === 'msg') show(x, false); return; } x.dataset.k = 'msg'; x.textContent = t; show(x, true); };
 function poke(on = true) { clearTimeout(hideT); if (locked) { show('unlock', on); hideT = setTimeout(() => show('unlock', false), 2500); return; } S.classList.toggle('on', on); if (on) hideT = setTimeout(() => { if (!v.paused && $('sheet').hidden) S.classList.remove('on'); }, 3200); }
 function setLock(on) { locked = on; show('unlock', on); if (on) { S.classList.remove('on'); poke(); } else clearTimeout(hideT); }
-function toggle() { v.paused ? v.play().catch(e => console.warn(e)) : v.pause(); poke(); }
+function toggle() { if (v.error) { tries = 0; say(''); return revive(); } v.paused ? v.play().catch(e => console.warn(e)) : v.pause(); poke(); }
 let acc = 0, accT = 0;
 function jump(n) { if (!v.duration) return; if (Math.sign(n) !== Math.sign(acc)) acc = 0; acc += n; v.currentTime = Math.max(0, Math.min(v.duration - .5, v.currentTime + n)); const a = $(n < 0 ? 'jumpL' : 'jumpR'), b = $(n < 0 ? 'jumpR' : 'jumpL'); a.textContent = `${n < 0 ? '◀◀' : ''} ${Math.abs(acc)}초 ${n > 0 ? '▶▶' : ''}`; show(a, true); show(b, false); clearTimeout(accT); accT = setTimeout(() => { acc = 0; show(a, false); }, 700); }
 
@@ -150,16 +173,16 @@ $('pStat').onclick = () => { const x = $('stat'), on = x.hidden || x.dataset.k !
 
 let capNow = null;
 function tick() {
-  if (!now) return; const t = v.currentTime, d = v.duration || 0; if (d && !drag) { sk.value = t / d * 1000; $('tNow').textContent = clock(t); $('tEnd').textContent = clock(d); } let b = 0; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 1) b = v.buffered.end(i); if (feed && d) b = Math.max(b, Math.min(d, t + feed.ready / feed.size * d)); sk.style.setProperty('--p', sk.value / 10 + '%'); sk.style.setProperty('--b', (d ? Math.max(b / d * 100, sk.value / 10) : 0) + '%');
+  if (!now) return; const t = v.currentTime, d = v.duration || 0; if (d && goal === null && !v.error && !v.seeking && v.readyState > 1) pos = t; if (d && !drag) { sk.value = t / d * 1000; $('tNow').textContent = clock(t); $('tEnd').textContent = clock(d); } let b = 0; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 1) b = v.buffered.end(i); if (feed && d) b = Math.max(b, Math.min(d, t + feed.ready / feed.size * d)); sk.style.setProperty('--p', sk.value / 10 + '%'); sk.style.setProperty('--b', (d ? Math.max(b / d * 100, sk.value / 10) : 0) + '%');
   const ms = (t - capShift) * 1000, x = cues.filter(c => c[0] <= ms && ms < c[0] + c[1]).map(c => c[2]).join('\n'); if (x !== capNow) { capNow = x; $('cap').textContent = x; }
 }
 (function loop() { tick(); requestAnimationFrame(loop); })();
-v.addEventListener('playing', () => { show('spin', false); if (v.playbackRate !== base && !held) v.playbackRate = base; say(''); }); v.addEventListener('waiting', () => show('spin', true)); v.addEventListener('seeking', () => show('spin', true)); v.addEventListener('seeked', () => show('spin', false)); v.addEventListener('canplay', () => show('spin', false));
+v.addEventListener('playing', () => { show('spin', false); if (v.playbackRate !== base && !held) v.playbackRate = base; say(''); }); v.addEventListener('waiting', () => show('spin', true)); v.addEventListener('seeking', () => { show('spin', true); if (goal === null && v.duration) pos = v.currentTime; }); v.addEventListener('seeked', () => show('spin', false)); v.addEventListener('canplay', () => show('spin', false));
 v.addEventListener('play', async () => { $('pIcon').setAttribute('d', 'M13 8h8v32h-8zM27 8h8v32h-8z'); $('pPlay').setAttribute('aria-label', '일시정지'); try { wake = await navigator.wakeLock?.request('screen'); } catch { } poke(); });
 v.addEventListener('pause', () => { $('pIcon').setAttribute('d', 'M14 8v32l26-16z'); $('pPlay').setAttribute('aria-label', '재생'); keep(); wake?.release?.(); wake = null; if (now) poke(); });
-v.addEventListener('error', () => { if (!now || !v.getAttribute('src')) return; show('spin', false); const c = v.error?.code; if (c === 2 && feed && !feed.error) { const t = v.currentTime; v.load(); v.currentTime = t; v.play().catch(() => { }); return; } say(c === 4 || c === 3 ? '이 영상은 브라우저가 읽지 못하는 형식이에요. 변환기에서 mp4로 다시 바꿔 주세요.' : '영상을 받지 못했어요. 뒤로 갔다가 다시 눌러 주세요.'); });
-v.addEventListener('ended', () => { keep(); const s = now.s, n = s.eps[s.eps.indexOf(now.d) + 1]; if (!n) return poke(); let left = 5; const c = $('nextCard'), t = el('strong'), go = el('button', 'red', '바로 보기'), no = el('button', 'plain', '그만 보기'), stop = () => { clearInterval(z); show(c, false); }, tell = () => t.textContent = `${left}초 뒤 ${epName(n)} 재생`; const z = setInterval(() => { if (now?.s !== s || c.hidden) return stop(); if (--left <= 0) { stop(); play(s, n); } else tell(); }, 1000); go.onclick = () => { stop(); play(s, n); }; no.onclick = () => { stop(); poke(); }; tell(); c.replaceChildren(t, go, no); show(c, true); });
-setInterval(() => { if (now && !v.paused && ++saveT % 5 === 0) keep(); }, 1000); addEventListener('pagehide', keep); document.addEventListener('visibilitychange', () => { if (document.hidden) { letGo(); keep(); } else newer(); });
+v.addEventListener('error', revive);
+v.addEventListener('ended', () => { keep(); if (info?.cut) { say(CUT); return poke(); } const s = now.s, n = s.eps[s.eps.indexOf(now.d) + 1]; if (!n) return poke(); let left = 5; const c = $('nextCard'), t = el('strong'), go = el('button', 'red', '바로 보기'), no = el('button', 'plain', '그만 보기'), stop = () => { clearInterval(z); show(c, false); }, tell = () => t.textContent = `${left}초 뒤 ${epName(n)} 재생`; const z = setInterval(() => { if (now?.s !== s || c.hidden) return stop(); if (--left <= 0) { stop(); play(s, n); } else tell(); }, 1000); go.onclick = () => { stop(); play(s, n); }; no.onclick = () => { stop(); poke(); }; tell(); c.replaceChildren(t, go, no); show(c, true); });
+setInterval(() => { if (now && !v.paused && ++saveT % 5 === 0) keep(); if (now && !v.paused && !v.error && v.readyState > 2 && ++good >= 15) { tries = 0; errs = []; } }, 1000); addEventListener('pagehide', keep); document.addEventListener('visibilitychange', () => { if (document.hidden) { letGo(); keep(); } else newer(); });
 
 /* ---------- 메뉴와 새 버전 ---------- */
 $('menuBtn').onclick = () => { const on = !!DB.get('login'); show('mReload', on); show('mOut', on); $('menu').showModal(); }; $('mClose').onclick = () => $('menu').close(); $('mReload').onclick = () => { $('menu').close(); page('home'); refresh(); };

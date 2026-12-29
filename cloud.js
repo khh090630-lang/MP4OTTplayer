@@ -1,7 +1,7 @@
 // 텔레그램에서 목록과 영상 조각을 가져오는 부분. 로그인 정보는 이 기기의 브라우저에만 저장한다
 const Cloud = (() => {
   const VIDEO = /\.(mp4|m4v|webm|mov)$/i, hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(''), unhex = s => new Uint8Array((s.match(/../g) || []).map(x => parseInt(x, 16)));
-  let client = null, floods = 0; const big = x => TG.bigInt(String(x));
+  let client = null, floods = 0, up = null; const big = x => TG.bigInt(String(x));
 
   function make(id, hash, session) {
     const log = new TG.Logger('info'); log.log = (level, msg) => { if (/flood wait/i.test(msg)) floods++; if (level === 'error') console.warn('[telegram]', msg); };
@@ -10,7 +10,7 @@ const Cloud = (() => {
   }
   const session = () => client.session.save();
   // 저장된 로그인으로 들어간다. 로그인이 끝났으면 true
-  async function resume(id, hash, saved) { make(id, hash, saved); await client.connect(); try { await client.invoke(new TG.Api.updates.GetState()); return true; } catch (e) { if (/AUTH|SESSION|USER_DEACTIVATED/.test(e.errorMessage || '')) return false; throw e; } }
+  async function resume(id, hash, saved) { make(id, hash, saved); await (up = client.connect()); try { await client.invoke(new TG.Api.updates.GetState()); return true; } catch (e) { if (/AUTH|SESSION|USER_DEACTIVATED/.test(e.errorMessage || '')) return false; throw e; } }
   async function login(id, hash, ask) {
     if (client) try { await client.destroy(); } catch { }
     make(id, hash, ''); await client.start({
@@ -60,7 +60,8 @@ const Cloud = (() => {
     let last;
     for (let turn = 0; turn < 6; turn++) {
       try {
-        const s = await late(client.getSender(d.dc), 30000), r = await late(client.invokeWithSender(new TG.Api.upload.GetFile({ location: new TG.Api.InputDocumentFileLocation({ id: big(d.id), accessHash: big(d.ah), fileReference: TG.bytes(unhex(d.fr)), thumbSize: thumb }), offset: big(offset), limit, precise: true }), s), 45000);
+        await late(up, 30000); if (!client.connected) await late(client.connect(), 20000); // 앱을 켜자마자 누르거나 오래 쉬었다 돌아왔을 때
+        const s = await late(client.getSender(d.dc), 30000), r = await late(client.invokeWithSender(new TG.Api.upload.GetFile({ location: new TG.Api.InputDocumentFileLocation({ id: big(d.id), accessHash: big(d.ah), fileReference: TG.bytes(unhex(d.fr)), thumbSize: thumb }), offset: big(offset), limit, precise: true }), s), 25000);
         if (!r.bytes) throw new Error('NO_BYTES'); return new Uint8Array(r.bytes);
       } catch (e) {
         last = e; const m = e.errorMessage || e.message || '';

@@ -7,6 +7,8 @@ class Feed {
     if (start >= this.size) return null; const i = Math.floor(start / Feed.CH), b = await this.need(i), at = i * Feed.CH;
     return b.slice(start - at, Math.min(b.length, end === null ? b.length : end + 1 - at)).buffer;
   }
+  // 재생 위치를 바꾸지 않고 아무 곳이나 읽는다 (안에 든 자막용)
+  async peek(o, n) { const out = new Uint8Array(n); for (let p = o; p < o + n;) { const i = Math.floor(p / Feed.CH), b = this.got.get(i) || await (this.busy.get(i) || this.take(i)), s = b.subarray(p - i * Feed.CH, Math.min(b.length, o + n - i * Feed.CH)); if (!s.length) throw new Error('SHORT'); out.set(s, p - o); p += s.length; } return out; }
   need(i) { this.head = i; const b = this.got.get(i); this.fill(); return b ? Promise.resolve(b) : this.busy.get(i) || this.take(i); }
   take(i) {
     const t0 = performance.now(), p = this.load(i * Feed.CH, Feed.CH).then(b => { this.busy.delete(i); if (this.closed) return b; this.got.set(i, b); this.error = null; this.log.push([t0, performance.now(), b.length]); if (this.log.length > 24) this.log.shift(); this.trim(); this.fill(); return b; }, e => { this.busy.delete(i); this.error = e; throw e; });
