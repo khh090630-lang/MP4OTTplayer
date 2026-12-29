@@ -28,6 +28,6 @@ https://my.telegram.org/apps 에서 `api_id`와 `api_hash`를 만들어 사이�
 
 ## 파일
 
-- `app.js` 화면과 재생기, `cloud.js` 텔레그램 목록과 파일, `feed.js` 조각 미리 받기, `sw.js` 재생기에 조각 넘기기, `subs.js` 자막
+- `app.js` 화면과 재생기, `cloud.js` 텔레그램 목록과 파일, `feed.js` 조각 미리 받기, `sw.js` 재생기에 조각 넘기기, `subs.js` 자막, `caps.js` 영상 안의 자막과 목차, `ac3.js`와 `dub.js` 브라우저가 못 푸는 AC-3 소리 풀기
 - `lib/telegram.js` GramJS 묶음 (만드는 법은 `tools/build.mjs`, 라이선스는 `lib/LICENSES.txt`)
 - 고칠 때마다 `index.html`의 버전 숫자와 날짜를 올립니다.

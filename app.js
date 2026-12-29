@@ -82,12 +82,12 @@ for (const i of ['local1', 'local2']) $(i).addEventListener('change', e => { con
 const v = $('v'), S = $('stage'), feeds = new Map(); let now = null, feed = null, cues = [], capName = '', hideT = 0, wake = null, base = DB.get('rate', 1), capSize = DB.get('cap', 1), capShift = 0, locked = false, saveT = 0;
 navigator.serviceWorker?.addEventListener('message', async e => {
   const { stream, start, end } = e.data || {}, port = e.ports[0], f = feeds.get(stream); if (!stream) return; if (!f) return port.postMessage({ skip: true });
-  try { const buf = await f.read(start, end); port.postMessage(buf ? { buf, total: f.size, type: f.type } : { error: 'range' }, buf ? [buf] : []); } catch (x) { console.warn(x); port.postMessage({ error: 'load' }); }
+  try { const buf = await (f.dub || f).read(start, end); port.postMessage(buf ? { buf, total: f.dub ? f.dub.total : f.size, type: f.type } : { error: 'range' }, buf ? [buf] : []); } catch (x) { console.warn(x); port.postMessage({ error: 'load' }); }
 });
 navigator.serviceWorker?.startMessages?.();
 const ready = (async () => { if (!('serviceWorker' in navigator)) return false; try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await Promise.race([new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })), new Promise(r => setTimeout(r, 4000))]); return !!navigator.serviceWorker.controller; } catch (e) { console.warn(e); return false; } })();
 
-let tries = 0, good = 0, meta = false, pos = 0, goal = null, errs = [], info = null, looked = false;
+let tries = 0, good = 0, meta = false, pos = 0, goal = null, errs = [], info = null, looked = false, look = null, mute = false;
 const CUT = '이 파일은 중간에서 잘려 있어요. 저장이나 업로드가 덜 끝난 것 같아요. 변환기에서 다시 저장한 뒤 올려 주세요.';
 // 같은 영상을 새 주소로 다시 물린다. 이미 받은 조각은 그대로 쓴다
 function tap() { feeds.clear(); const id = Math.random().toString(36).slice(2); feeds.set(id, feed); v.src = new URL('stream/' + id, location.href).href; }
@@ -95,16 +95,29 @@ const shown = () => new Promise(r => { if (!document.hidden) return r(); const f
 // 끊기면 보던 곳에서 다시 잇는다. 그 자리의 영상이 안 풀리면 조금 앞뒤로 옮겨 본다
 async function revive() {
   if (!now || !v.getAttribute('src')) return; const d = now.d, c = v.error?.code || 0, f = feed; errs.push(`${c} ${v.error?.message || ''}`.trim()); good = 0; if (tries >= (meta || f?.error ? 5 : 2)) return fail(c);
-  const n = tries++; show('spin', true); if (n) say('끊겨서 다시 잇고 있어요.'); await new Promise(r => setTimeout(r, [200, 1000, 2000, 3500, 6000][n])); await shown(); if (now?.d !== d || feed !== f) return;
-  goal = Math.max(0, pos + (c === 3 ? [0, -6, 6, 15, 30][n] : 0)); if (d.file) v.src = URL.createObjectURL(d.file); else tap(); v.play().catch(() => poke());
+  const n = tries++; show('spin', true); if (n) { say('끊겨서 다시 잇고 있어요.'); $('stat').append(el('small', '', errs.at(-1).replace(/PipelineStatus::/g, '').slice(0, 160))); } await new Promise(r => setTimeout(r, [200, 1000, 2000, 3500, 6000][n])); await shown(); if (now?.d !== d || feed !== f) return;
+  if (n) await Promise.race([look, new Promise(r => setTimeout(r, 6000))]); if (now?.d !== d || feed !== f) return;
+  // 풀다가 막히면: 그대로 → 글자 자막 트랙 빼고 → 소리까지 빼고 → 조금 뒤에서
+  if (f?.dub) { if (n === 2) { f.dub = null; f.mask = info.hideA; mute = true; } } else if (f && c === 3 && info && !mute) { f.mask = n === 1 || n >= 3 ? info.hideT : n === 2 ? [...info.hideT, ...info.hideA] : null; if (n === 2) mute = true; }
+  goal = Math.max(0, pos + (c === 3 ? [0, 0, 0, 12, 20][n] : 0)); if (!f) v.src = URL.createObjectURL(d.file); else tap(); v.play().catch(() => poke());
 }
 function fail(c) {
   show('spin', false); const net = !!feed?.error || c === 2, b = el('button', 'red', '다시 시도'), k = info?.video, tip = info?.cut ? CUT : net ? '텔레그램에서 영상을 받지 못했어요. 인터넷을 확인하고 다시 시도해 주세요.' : meta ? '이 부분에서 영상이 멈춰요. 다시 시도하거나, 다른 탭에서 켜 둔 영상을 닫고 다시 열어 보세요.' : looked && !info ? '이 파일에서 영상 정보를 찾지 못했어요. 저장이나 업로드가 덜 끝난 파일일 수 있어요. 변환기에서 다시 저장한 뒤 올려 주세요.' : `이 기기의 브라우저가 이 영상${k ? `(${k})` : ''}을 읽지 못해요.`;
-  say(tip); b.onclick = () => { tries = 0; errs = []; if (feed) feed.error = null; say(''); revive(); }; $('stat').append(b, el('small', '', `원인: ${[...new Set(errs)].slice(-2).join(' / ').slice(0, 220)}${feed?.error ? ` / ${feed.error.errorMessage || feed.error.message}` : ''}${k ? ` / ${k}, ${info.audio}` : ''}`)); poke();
+  say(tip); b.onclick = () => { tries = 0; errs = []; if (feed) feed.error = null; say(''); revive(); }; $('stat').append(b, el('small', '', `원인: ${[...new Set(errs)].slice(-2).join(' / ').slice(0, 220)}${feed?.error ? ` / ${feed.error.errorMessage || feed.error.message}` : ''}${k ? ` / ${k}, ${info.audio}` : ''}`)); poke(); if (!net && info) check(now.d);
 }
+// 어느 쪽이 안 풀리는지 직접 풀어 보고 적는다. 사진 한 장이면 원인을 알 수 있다
+async function check(d) {
+  const f = feed, get = d.file ? async (o, n) => new Uint8Array(await d.file.slice(o, o + n).arrayBuffer()) : (o, n) => f.peek(o, n), i = info, x = el('small', '', '영상과 소리를 따로 검사하고 있어요.'); $('stat').append(x);
+  const a = await Caps.trial(get, i.V), b = await Caps.trial(get, i.A); if (now?.d !== d) return; x.textContent = `영상: ${a} · ${i.V?.say || '없음'}\n소리: ${b} · ${i.A?.say || '없음'}\n파일 ${(d.size / 1e6).toFixed(1)}MB · ${$('ver').textContent.split(' ')[0]}`; x.style.whiteSpace = 'pre-line';
+}
+// 재생하기 전에 파일의 목차를 읽는다. 소리 이름표가 AAC여도 내용이 AC-3인 파일이 있어서 첫 조각을 직접 본다
+async function inspect(d, get) {
+  try { const i = await Caps.open(get, d.size); if (now?.d !== d) return; looked = true; if (!i) return; info = i; if (i.cut) { say(CUT); setTimeout(() => { if (now?.d === d && !v.error && !v.ended) say(''); }, 8000); } const p = i.A && Caps.places(i.A.st, 1)[0]; if (p && Dub.isAc3(await get(p.o, Math.min(p.s, 16)))) { i.dolby = true; i.audio = 'AC-3'; } } catch (e) { console.warn(e); }
+}
+async function voice(f) { if (!info?.dolby) return; try { f.dub = await Dub.make(f, info); } catch (e) { console.warn(e); f.dub = null; f.mask = info.hideA; mute = true; } }
 // 영상 안에 든 자막을 찾아 목록에 넣고, 따로 올린 자막이 없으면 바로 켠다
 async function inside(d) {
-  const f = feed, get = d.file ? async (o, n) => new Uint8Array(await d.file.slice(o, o + n).arrayBuffer()) : (o, n) => f.peek(o, n), i = await Caps.open(get, d.size); if (now?.d !== d) return; looked = true; if (!i) return; info = i; if (i.cut) { say(CUT); setTimeout(() => { if (now?.d === d && !v.error && !v.ended) say(''); }, 8000); } if (!i.tracks.length) return;
+  const f = feed, get = d.file ? async (o, n) => new Uint8Array(await d.file.slice(o, o + n).arrayBuffer()) : (o, n) => f.peek(o, n), i = info; if (!i?.tracks.length) return;
   const T = i.tracks.map((t, k) => ({ mid: 'in' + k, name: `영상 안의 자막${i.tracks.length > 1 ? ` ${k + 1}` : ''}${{ kor: ' (한국어)', eng: ' (영어)' }[t.lang] || ''}`, t, get })), best = T.find(x => x.t.lang === 'kor') || T.find(x => x.t.on) || T[0], had = (d.subs || []).filter(x => !x.t);
   d.subs = [...had, ...T]; if (!had.length) await useSub(best);
 }
@@ -113,15 +126,22 @@ async function play(s, d) {
   const fresh = S.hidden; keep(); stopFeed(); now = { s, d }; cues = []; capName = ''; capShift = 0; $('cap').textContent = ''; show('nextCard', false); show('sheet', false); say('');
   $('pTitle').textContent = `${s.title} · ${full(d)}`; show(S, true); document.body.style.overflow = 'hidden'; if (fresh) { history.pushState({ v: 'play' }, ''); goFull(); }
   const i = s.eps.indexOf(d), nx = s.eps[i + 1]; show('pNext', !!nx); poke(); show('spin', true);
-  tries = good = 0; meta = false; $('tNow').textContent = $('tEnd').textContent = '0:00'; sk.value = 0; errs = []; info = null; looked = false; const w = seen[keyOf(s, d)]; pos = w && !w.done && w.t > 5 ? w.t : 0; goal = pos || null;
-  if (d.file) v.src = URL.createObjectURL(d.file);
-  else { if (!await ready) return say('재생 준비를 하지 못했어요. 페이지를 새로 고친 뒤 다시 눌러 주세요. 시크릿 창에서는 안 될 수 있어요.'); if (now.d !== d) return; const type = /webm/.test(d.mime) ? 'video/webm' : 'video/mp4'; feed = new Feed(d.size, type, (o, n) => Cloud.piece(s, d, o, n)); tap(); }
+  tries = good = 0; meta = false; $('tNow').textContent = $('tEnd').textContent = '0:00'; sk.value = 0; errs = []; info = null; looked = false; mute = false; const w = seen[keyOf(s, d)]; pos = w && !w.done && w.t > 5 ? w.t : 0; goal = pos || null;
+  v.pause(); v.removeAttribute('src'); v.load(); v.play().catch(() => { }); // 누른 순간에 재생 허락을 받아 둔다
+  if (d.file) { look = inspect(d, async (o, n) => new Uint8Array(await d.file.slice(o, o + n).arrayBuffer())); await look; if (now?.d !== d) return; if (info?.dolby && await ready) { feed = new Feed(d.size, 'video/mp4', async (o, n) => new Uint8Array(await d.file.slice(o, o + n).arrayBuffer())); await voice(feed); if (now?.d !== d) return; tap(); } else v.src = URL.createObjectURL(d.file); }
+  else { if (!await ready) return say('재생 준비를 하지 못했어요. 페이지를 새로 고친 뒤 다시 눌러 주세요. 시크릿 창에서는 안 될 수 있어요.'); if (now.d !== d) return; const type = /webm/.test(d.mime) ? 'video/webm' : 'video/mp4'; feed = new Feed(d.size, type, (o, n) => Cloud.piece(s, d, o, n)); const f = feed; look = inspect(d, (o, n) => f.peek(o, n)); await look; if (now?.d !== d || feed !== f) return; await voice(f); if (now?.d !== d || feed !== f) return; tap(); }
   v.onloadedmetadata = () => { if (now?.d !== d) return; meta = true; if (goal !== null && goal < v.duration - 20) v.currentTime = goal; goal = null; v.playbackRate = base; }; v.play().catch(() => poke());
-  inside(d).catch(e => console.warn(e));
-  if (d.subs) d.subs = d.subs.filter(x => !x.t); if (d.subs?.length) useSub([...d.subs].sort((a, b) => /ko|한/i.test(b.name) - /ko|한/i.test(a.name))[0]).catch(e => console.warn(e));
+  if (d.subs) d.subs = d.subs.filter(x => !x.t); const own = d.subs?.length ? [...d.subs] : null; inside(d).catch(e => console.warn(e)); if (own) useSub(own.sort((a, b) => /ko|한/i.test(b.name) - /ko|한/i.test(a.name))[0]).catch(e => console.warn(e));
   try { navigator.mediaSession.metadata = new MediaMetadata({ title: full(d), artist: s.title }); navigator.mediaSession.setActionHandler('seekbackward', () => jump(-10)); navigator.mediaSession.setActionHandler('seekforward', () => jump(10)); navigator.mediaSession.setActionHandler('nexttrack', nx ? () => play(s, nx) : null); } catch { }
 }
-async function useSub(c) { const d = now?.d; if (!c) { cues = []; capName = ''; return; } if (c.t) { const q = await Caps.read(c.get, c.t); if (now?.d !== d) return; cues = q; capName = c.mid; capNow = null; return; } const raw = c.file ? await c.file.arrayBuffer() : await Cloud.whole(now.s, c); if (now?.d !== d) return; const sets = Subs.parse(c.name || 'a.srt', raw), t = sets.find(x => x.lang === 'kor') || sets[0]; if (!t) throw new Error('EMPTY_SUB'); cues = t.cues; capName = c.mid; capNow = null; }
+// 자막이 영상 사이사이에 흩어진 파일은 통째로 받지 않고, 보고 있는 곳 근처만 읽는다
+let slow = null;
+async function trickle() {
+  const s = slow; if (!s || s.busy || now?.d !== s.d || capName !== s.c.mid) return; const t = v.currentTime * 1000, l = s.c.t.list.filter(x => !s.had.has(x) && x.t > t - 15000 && x.t < t + 45000); if (!l.length) return; s.busy = true;
+  try { const q = await Caps.read(s.c.get, { list: l }); for (const x of l) s.had.add(x); if (slow === s && now?.d === s.d && capName === s.c.mid) { cues = [...cues, ...q]; capNow = null; } } catch (e) { console.warn(e); } finally { s.busy = false; }
+}
+setInterval(trickle, 1000);
+async function useSub(c) { const d = now?.d; if (!c) { cues = []; capName = ''; return; } if (c.t) { slow = null; if (new Set(c.t.list.map(x => x.o >> 19)).size > 12) { cues = []; capName = c.mid; slow = { d, c, had: new Set() }; return trickle(); } const q = await Caps.read(c.get, c.t); if (now?.d !== d) return; cues = q; capName = c.mid; capNow = null; return; } const raw = c.file ? await c.file.arrayBuffer() : await Cloud.whole(now.s, c); if (now?.d !== d) return; const sets = Subs.parse(c.name || 'a.srt', raw), t = sets.find(x => x.lang === 'kor') || sets[0]; if (!t) throw new Error('EMPTY_SUB'); cues = t.cues; capName = c.mid; capNow = null; }
 function shut(back) { if (!back) return history.back(); keep(); stopFeed(); v.pause(); v.removeAttribute('src'); v.load(); now = null; show(S, false); S.classList.remove('on'); setLock(false); document.body.style.overflow = ''; if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); try { screen.orientation.unlock(); } catch { } wake?.release?.(); wake = null; home(); if (!$('show').hidden) { const s = shows.find(s => s.id === $('show').dataset.id); if (s) open(s, true); } }
 function keep() { if (!now || !v.duration || v.currentTime < 3) return; const left = v.duration - v.currentTime, done = left < Math.min(60, v.duration * .04); seen[keyOf(now.s, now.d)] = { t: v.currentTime, d: v.duration, at: Date.now(), done }; DB.set('seen', seen); }
 async function goFull() { try { if (!document.fullscreenElement) await S.requestFullscreen({ navigationUI: 'hide' }); if (v.videoWidth >= v.videoHeight) await screen.orientation.lock('landscape'); } catch { } }
@@ -177,7 +197,7 @@ function tick() {
   const ms = (t - capShift) * 1000, x = cues.filter(c => c[0] <= ms && ms < c[0] + c[1]).map(c => c[2]).join('\n'); if (x !== capNow) { capNow = x; $('cap').textContent = x; }
 }
 (function loop() { tick(); requestAnimationFrame(loop); })();
-v.addEventListener('playing', () => { show('spin', false); if (v.playbackRate !== base && !held) v.playbackRate = base; say(''); }); v.addEventListener('waiting', () => show('spin', true)); v.addEventListener('seeking', () => { show('spin', true); if (goal === null && v.duration) pos = v.currentTime; }); v.addEventListener('seeked', () => show('spin', false)); v.addEventListener('canplay', () => show('spin', false));
+v.addEventListener('playing', () => { show('spin', false); if (v.playbackRate !== base && !held) v.playbackRate = base; say(mute ? '이 영상은 소리 부분을 풀지 못해서 소리 없이 틀었어요. 변환기에서 다른 소리나 "소리를 AAC로 바꾸기"를 골라 다시 만들어 주세요.' : ''); }); v.addEventListener('waiting', () => show('spin', true)); v.addEventListener('seeking', () => { show('spin', true); if (goal === null && v.duration) pos = v.currentTime; }); v.addEventListener('seeked', () => show('spin', false)); v.addEventListener('canplay', () => show('spin', false));
 v.addEventListener('play', async () => { $('pIcon').setAttribute('d', 'M13 8h8v32h-8zM27 8h8v32h-8z'); $('pPlay').setAttribute('aria-label', '일시정지'); try { wake = await navigator.wakeLock?.request('screen'); } catch { } poke(); });
 v.addEventListener('pause', () => { $('pIcon').setAttribute('d', 'M14 8v32l26-16z'); $('pPlay').setAttribute('aria-label', '재생'); keep(); wake?.release?.(); wake = null; if (now) poke(); });
 v.addEventListener('error', revive);
